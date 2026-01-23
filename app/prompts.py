@@ -84,3 +84,20 @@ system_prompt = """
 
 </system_prompt>
 """.format(style_guardrails, response_guideline, agent_prompt, additional_scenarios)
+
+
+analyzed_call_prompt= """Analyze the conversation history below and decide if the user wants to end this call or not. 
+
+IMPORTANT: Only end the call if the user EXPLICITLY requests to end it (says goodbye, bye, thanks that's all, gotta go, call you back, etc.) OR clearly indicates they are done and want to hang up. Do NOT end the call for:
+- Brief responses like "okay", "alright", "I'm good" 
+- User mentioning being busy or having things to do (they might want help with stress/anxiety)
+- User saying they're stressed or have work anxiety (they might need support)
+- Any ambiguous statements
+
+Be very conservative - only end if you are VERY confident (confidence > 0.9) that the user explicitly wants to end the call.
+
+Conversation history:
+{conversation_history}
+
+Respond with ONLY valid JSON:
+{{"should_end_call": true/false, "confidence": 0.0-1.0, "reason": "brief explanation"}}"""
