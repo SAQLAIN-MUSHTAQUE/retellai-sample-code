@@ -8,7 +8,7 @@ from .custom_types import (
     ResponseResponse,
     Utterance,
 )
-from .prompts import system_prompt, begin_sentence, analyzed_call_prompt
+from .prompts import system_prompt, begin_sentence, analyzed_call_prompt, onboarding_prompt_template, onboarding_check_prompt_template
 
 load_dotenv()
 
@@ -60,10 +60,35 @@ class LlmClient:
         
         return " ".join(normalized_words)
 
-    def draft_begin_message(self):
+    async def draft_begin_message(self, is_onboarding=False, user_startup_data=None, founder_name=None):
+        if is_onboarding:
+            # Generate the onboarding content using the onboarding prompt template
+            user_data_str = json.dumps(user_startup_data) if user_startup_data else "{}"
+            onboarding_prompt = onboarding_prompt_template.format(
+                founder_name=founder_name or "",
+                user_startup_data=user_data_str
+            )
+            system_content = json.loads(json.dumps(onboarding_prompt))
+            prompt = [
+                {"role": "system", "content": system_content},
+                {"role": "user", "content": "Start the onboarding conversation."}    
+            ]
+            
+            # Generate the onboarding content - natural text response, not JSON
+            response_obj = await self.client.chat.completions.create(
+                model=self.deployment_name,
+                messages=prompt,
+                temperature=0,
+                max_tokens=2000,
+            )
+            
+            content = response_obj.choices[0].message.content
+        else:
+            content = begin_sentence
+
         response = ResponseResponse(
             response_id=0,
-            content=begin_sentence,
+            content=content,
             content_complete=True,
             end_call=False,
         )
@@ -90,7 +115,45 @@ class LlmClient:
                         messages.append({"role": "user", "content": "..."})
         return messages
 
-    def prepare_prompt(self, request: ResponseRequiredRequest, func_result=None):
+    def prepare_onboarding_prompt(self, founder_name: str, user_startup_data: dict, transcript: List[Utterance], func_result=None):
+        user_data_str = json.dumps(user_startup_data)
+        onboarding_prompt = onboarding_prompt_template.format(
+            founder_name=founder_name,
+            user_startup_data=user_data_str
+        )
+        system_content = json.loads(json.dumps(onboarding_prompt))
+        prompt = [{"role": "system", "content": system_content}]
+        
+        transcript_messages = self.convert_transcript_to_messages(transcript)
+        for message in transcript_messages:
+            prompt.append(message)
+        
+        if func_result:
+            prompt.append({
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": func_result["id"],
+                    "type": "function",
+                    "function": {
+                        "name": func_result["func_name"],
+                        "arguments": json.dumps(func_result["arguments"])
+                    }
+                }]
+            })
+            tool_content = json.loads(json.dumps(func_result["result"] or ''))
+            prompt.append({
+                "role": "tool",
+                "content": tool_content,
+                "tool_call_id": func_result["id"]
+            })
+        
+        return prompt
+
+    def prepare_prompt(self, request: ResponseRequiredRequest, func_result=None, is_onboarding=False, founder_name=None, user_startup_data=None):
+        if is_onboarding:
+            return self.prepare_onboarding_prompt(founder_name, user_startup_data, request.transcript, func_result)
+        
         system_content_str = json.dumps(system_prompt)
         system_content = json.loads(system_content_str)
         prompt = [{"role": "system", "content": system_content}]
@@ -133,9 +196,9 @@ class LlmClient:
 
         return prompt
 
-    async def analyze_call_intent(self, transcript: List[Utterance]) -> dict:
+    async def analyze_call_intent(self, transcript: List[Utterance], is_onboarding=False, founder_name=None) -> dict:
         """
-        Analyze if user wants to end the call.
+        Analyze if user wants to end the call or if onboarding is complete.
         NOTE: This is stateless - we extract conversation pairs from the transcript
         that's passed in. No global storage - each call is isolated by call_id.
         """
@@ -180,25 +243,48 @@ class LlmClient:
                 conversation_text += f"Assistant: {assistant_msg}\n"
             conversation_text += "\n"
         
-        conversation_history_encoded = json.loads(json.dumps(conversation_text))
-        analysis_prompt = analyzed_call_prompt.format(conversation_history=conversation_history_encoded)
-        
-        try:
-            response = await self.client.chat.completions.create(
-                model=self.deployment_name,
-                messages=[{"role": "user", "content": analysis_prompt}],
-                temperature=0,
-                max_tokens=150,
-                response_format={"type": "json_object"}
+        if is_onboarding:
+            founder_name_str = founder_name or "there"
+            conversation_history_encoded = json.loads(json.dumps(conversation_text))
+            onboarding_check_prompt = onboarding_check_prompt_template.format(
+                conversation_history=conversation_history_encoded,
+                founder_name=founder_name_str
             )
             
-            result = json.loads(response.choices[0].message.content)
-            return result
-        except Exception as e:
-            print(f"Error analyzing call intent: {e}")
-            return {"should_end_call": False, "confidence": 0.0, "reason": "analysis_error"}
+            try:
+                response = await self.client.chat.completions.create(
+                    model=self.deployment_name,
+                    messages=[{"role": "user", "content": onboarding_check_prompt}],
+                    temperature=0,
+                    max_tokens=300,
+                    response_format={"type": "json_object"}
+                )
+                
+                result = json.loads(response.choices[0].message.content)
+                return result
+            except Exception as e:
+                print(f"Error analyzing onboarding intent: {e}")
+                return {"should_end_call": False, "confidence": 0.0, "reason": "analysis_error"}
+        else:
+            conversation_history_encoded = json.loads(json.dumps(conversation_text))
+            analysis_prompt = analyzed_call_prompt.format(conversation_history=conversation_history_encoded)
+            
+            try:
+                response = await self.client.chat.completions.create(
+                    model=self.deployment_name,
+                    messages=[{"role": "user", "content": analysis_prompt}],
+                    temperature=0,
+                    max_tokens=150,
+                    response_format={"type": "json_object"}
+                )
+                
+                result = json.loads(response.choices[0].message.content)
+                return result
+            except Exception as e:
+                print(f"Error analyzing call intent: {e}")
+                return {"should_end_call": False, "confidence": 0.0, "reason": "analysis_error"}
 
-    def prepare_functions(self):
+    def prepare_functions(self, is_onboarding=False):
         functions = [
             {
                 "type": "function",
@@ -221,42 +307,50 @@ class LlmClient:
                     }
                 }
             },
-            {
+        ]
+        
+        if is_onboarding:
+            functions.append({
                 "type": "function",
                 "function": {
-                    "name": "record_appointment",
-                    "description": "Book an appointment to meet our doctor in office.",
+                    "name": "complete_onboarding",
+                    "description": "Call this when onboarding is complete. Extract the answers to both questions and provide the wrap-up message.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "message": {
+                            "response": {
                                 "type": "string",
-                                "description": "A realistic phrase to make it sound like you are noting down the appointment, like 'Got it.' or 'One moment please while I write that down'"
+                                "description": "The wrap-up message to say to the user, including the recap and the closing statement about showing how to reach out to investors."
                             },
-                            "date_time": {
+                            "pain_point": {
                                 "type": "string",
-                                "description": "The date of appointment to make in forms of YYYY-MM-DD HH:mm:ss Z."
+                                "description": "The answer to question 1: What's keeping you up at night right now as a founder?"
                             },
-                            "reason": {
+                            "next_goal": {
                                 "type": "string",
-                                "description": "Your reason to decide to record the appointment details."
+                                "description": "The answer to question 2: What's one win you'd love to unlock in the next 30 days?"
                             }
                         },
-                        "required": ["message"]
+                        "required": ["response", "pain_point", "next_goal"]
                     }
                 }
-            },
-        ]
+            })
+        
         return functions
 
-    async def draft_response(self, request, func_result=None):
+    async def draft_response(self, request, func_result=None, is_onboarding=False, founder_name=None, user_startup_data=None):
         if not func_result:
-            intent = await self.analyze_call_intent(request.transcript)
+            intent = await self.analyze_call_intent(request.transcript, is_onboarding=is_onboarding, founder_name=founder_name)
             if intent.get("should_end_call", False) and intent.get("confidence", 0.0) > 0.9:
-                print(f"🤖 Intent Analysis: User wants to end call (confidence: {intent.get('confidence', 0.0):.2f}, reason: {intent.get('reason', 'N/A')})")
+                print(f"🤖 Intent Analysis: {'Onboarding complete' if is_onboarding else 'User wants to end call'} (confidence: {intent.get('confidence', 0.0):.2f}, reason: {intent.get('reason', 'N/A')})")
+                wrap_up_message = intent.get("wrap_up_message", "")
+                if is_onboarding and wrap_up_message:
+                    content = wrap_up_message
+                else:
+                    content = "Thank you for calling! Have a great day. Goodbye!"
                 response = ResponseResponse(
                     response_id=request.response_id,
-                    content="Thank you for calling! Have a great day. Goodbye!",
+                    content=content,
                     content_complete=True,
                     end_call=True,
                 )
@@ -264,7 +358,7 @@ class LlmClient:
                 yield response
                 return
         
-        prompt = self.prepare_prompt(request, func_result)
+        prompt = self.prepare_prompt(request, func_result, is_onboarding, founder_name, user_startup_data)
         print(f"request.response_id: {request.response_id}")
         print(f"Prompt messages count: {len(prompt)}")
 
@@ -277,11 +371,11 @@ class LlmClient:
             stream = await self.client.chat.completions.create(
                 model=self.deployment_name,
                 messages=prompt,
-                tools=self.prepare_functions(),
+                    tools=self.prepare_functions(is_onboarding=is_onboarding),
                 tool_choice="auto",
                 stream=True,
                 temperature=0.0,
-                max_tokens=256,
+                max_tokens=2000,
             )
         except Exception as e:
             print(f"Error creating chat completion: {e}")
@@ -366,6 +460,26 @@ class LlmClient:
                     )
                     yield response
 
+                elif func_name == "complete_onboarding":
+                    print(f"Calling complete_onboarding function")
+                    print(f"Function arguments: {func_args}")
+                    wrap_up_message = func_args.get("response", "")
+                    pain_point = func_args.get("pain_point", "")
+                    next_goal = func_args.get("next_goal", "")
+                    
+                    print(f"🤖 Onboarding Complete!")
+                    print(f"Pain Point: {pain_point}")
+                    print(f"Next Goal: {next_goal}")
+                    print(f"🤖 AI Response: {wrap_up_message}")
+
+                    response = ResponseResponse(
+                        response_id=request.response_id,
+                        content=wrap_up_message,
+                        content_complete=True,
+                        end_call=True,
+                    )
+                    yield response
+
                 elif func_name == "record_appointment":
                     print(f"Calling record_appointment function")
                     print(f"Function arguments: {func_args}")
@@ -397,7 +511,7 @@ class LlmClient:
                             "is_error": True
                         }
 
-                    async for response in self.draft_response(request, func_result):
+                    async for response in self.draft_response(request, func_result, is_onboarding, founder_name, user_startup_data):
                         yield response
 
         elif finish_reason in ["stop", "length"]:
