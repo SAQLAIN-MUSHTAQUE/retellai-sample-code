@@ -31,7 +31,7 @@ pip install -r requirements.txt
 AZURE_OPENAI_API_KEY=your_azure_openai_api_key
 AZURE_OPENAI_ENDPOINT=your_azure_openai_endpoint
 AZURE_API_VERSION=2024-02-15-preview
-DEPLOYMENT_NAME=gpt-4o
+GPT_4_1_DEPLOYMENT_NAME=gpt-4.1
 RETELL_API_KEY=your_retell_api_key
 ```
 
