@@ -82,7 +82,7 @@ async def websocket_handler(websocket: WebSocket, call_id: str):
             # There are 5 types of interaction_type: call_details, pingpong, update_only, response_required, and reminder_required.
             # Not all of them need to be handled, only response_required and reminder_required.
             if request_json["interaction_type"] == "call_details":
-                print(json.dumps(request_json, indent=2))
+                # print(json.dumps(request_json, indent=2))
                 return
             if request_json["interaction_type"] == "ping_pong":
                 await websocket.send_json(

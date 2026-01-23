@@ -74,7 +74,7 @@ class LlmClient:
     async def draft_response(self, request: ResponseRequiredRequest):
         prompt = self.prepare_prompt(request)
         print(f"Sending to Azure OpenAI (deployment: {self.deployment_name}):")
-        print(json.dumps(prompt, indent=2, ensure_ascii=False))
+        # print(json.dumps(prompt, indent=2, ensure_ascii=False))
         stream = await self.client.chat.completions.create(
             model=self.deployment_name,
             messages=prompt,

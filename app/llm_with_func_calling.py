@@ -15,7 +15,7 @@ load_dotenv()
 AZURE_OPENAI_API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
 AZURE_OPENAI_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
 AZURE_API_VERSION = os.getenv("AZURE_API_VERSION", "2024-02-15-preview")
-DEPLOYMENT_NAME = os.getenv("DEPLOYMENT_NAME", "gpt-4o")
+DEPLOYMENT_NAME = os.getenv("GPT_4_1_DEPLOYMENT_NAME", "gpt-4.1")
 
 
 class LlmClient:
